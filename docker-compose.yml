@@ -1,6 +1,6 @@
 services:
   bot:
-    build: .
+    image: ghcr.io/zachkont/paidikoi-bot:latest
     container_name: paidikoi-bot
     restart: unless-stopped
     env_file:
