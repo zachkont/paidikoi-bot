@@ -3,8 +3,12 @@ services:
     image: ghcr.io/zachkont/paidikoi-bot:latest
     container_name: paidikoi-bot
     restart: unless-stopped
-    env_file:
-      - .env
+    environment:
+      - BOT_TOKEN=${BOT_TOKEN}
+      - USERNAME=${USERNAME}
+      - PASSWORD=${PASSWORD}
+      - RECIPIENTS=${RECIPIENTS}
+      - CRON_SCHEDULE=${CRON_SCHEDULE}
     labels:
       - "proxy.alias=paidikoi-bot"
       - "proxy.#1.healthcheck.path=/health"
