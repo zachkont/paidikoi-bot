@@ -10,6 +10,9 @@ services:
       - RECIPIENTS=${RECIPIENTS}
       - CRON_SCHEDULE=${CRON_SCHEDULE}
     labels:
-      - "proxy.alias=paidikoi-bot"
-      - "proxy.#1.healthcheck.path=/health"
-      - "proxy.#1.homepage.show=false"
+      proxy.paidikoi-bot: |
+        port: 3000
+        healthcheck:
+          path: /health
+        homepage:
+          show: false

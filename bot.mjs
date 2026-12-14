@@ -12,10 +12,30 @@ const PASSWORD = process.env.PASSWORD;
 const CRON_SCHEDULE = process.env.CRON_SCHEDULE ?? "0 9 * * *";
 // -------------------------------------------------------
 
+// Retry transient network errors ("fetch failed": DNS, connection reset, timeout).
+// HTTP error statuses are returned as-is and handled by the caller.
+const RETRY_DELAYS_MS = [30_000, 60_000, 120_000, 300_000];
+async function fetchRetry(url, options = {}) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await fetch(url, { ...options, signal: AbortSignal.timeout(30_000) });
+    } catch (err) {
+      const host = new URL(url).host;
+      const cause = err.cause ? ` (${err.cause.code ?? ""} ${err.cause.message ?? err.cause})` : "";
+      if (attempt >= RETRY_DELAYS_MS.length) {
+        throw new Error(`${err.message} for ${host}${cause}`);
+      }
+      const delay = RETRY_DELAYS_MS[attempt];
+      console.warn(`${new Date().toISOString()} ${err.message} for ${host}${cause}; retry ${attempt + 1}/${RETRY_DELAYS_MS.length} in ${delay / 1000}s`);
+      await new Promise(r => setTimeout(r, delay));
+    }
+  }
+}
+
 async function login() {
   // 1. GET login page to obtain the CSRF token
   const loginUrl = `${BASE_URL}/auth/login/`;
-  const getRes = await fetch(loginUrl);
+  const getRes = await fetchRetry(loginUrl);
   const csrfToken = getRes.headers.get("set-cookie")?.match(/csrftoken=([^;]+)/)?.[1];
   if (!csrfToken) throw new Error("Login failed — could not extract CSRF token from login page");
   const html = await getRes.text();
@@ -23,7 +43,7 @@ async function login() {
   const csrfMiddlewareToken = $("input[name=csrfmiddlewaretoken]").val();
 
   // 2. POST credentials
-  const postRes = await fetch(loginUrl, {
+  const postRes = await fetchRetry(loginUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded",
@@ -47,7 +67,7 @@ async function login() {
 }
 
 async function fetchData({ cookieHeader }) {
-  const res = await fetch(`${BASE_URL}${TARGET_PATH}`, {
+  const res = await fetchRetry(`${BASE_URL}${TARGET_PATH}`, {
     headers: { Cookie: cookieHeader },
   });
   if (!res.ok) throw new Error(`Fetch failed: ${res.status}`);
@@ -103,7 +123,7 @@ async function fetchInboxMessages({ cookieHeader, csrfToken }) {
     length: 100,
     search: { value: "", regex: false, fixed: [] },
   });
-  const res = await fetch(`${BASE_URL}/commons/ajax/messages_inbox`, {
+  const res = await fetchRetry(`${BASE_URL}/commons/ajax/messages_inbox`, {
     method: "POST",
     headers: {
       "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
@@ -120,7 +140,7 @@ async function fetchInboxMessages({ cookieHeader, csrfToken }) {
 }
 
 async function fetchMessageBody({ cookieHeader }, pk) {
-  const res = await fetch(`${BASE_URL}/parents/messages/display/?message_pk=${pk}`, {
+  const res = await fetchRetry(`${BASE_URL}/parents/messages/display/?message_pk=${pk}`, {
     headers: { Cookie: cookieHeader },
   });
   if (!res.ok) throw new Error(`Message detail fetch failed: ${res.status}`);
@@ -167,7 +187,7 @@ async function checkInbox(session, dryRun = false) {
 
 async function sendTelegram(text) {
   for (const chatId of RECIPIENTS) {
-    const res = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
+    const res = await fetchRetry(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ chat_id: chatId, text }),
@@ -185,12 +205,12 @@ async function performCheck(dryRun = false) {
       console.log(data);
     } else {
       await sendTelegram(data);
-      console.log("Sent successfully");
+      console.log(`${new Date().toISOString()} Sent successfully`);
     }
     await checkInbox(session, dryRun);
     return data;
   } catch (err) {
-    console.error("Error:", err.message);
+    console.error(`${new Date().toISOString()} Error:`, err.message);
     return null;
   }
 }
